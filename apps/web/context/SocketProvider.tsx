@@ -48,7 +48,7 @@ export const SocketProvider = ({ children }: SocketProviderProps) => {
 
 
     useEffect(() => {
-        const _socket: Socket = io('http://localhost:8001');
+        const _socket: Socket = io('http://localhost:8000');
         _socket.on('event:message', onMessageRec);
         socketRef.current = _socket;
 
