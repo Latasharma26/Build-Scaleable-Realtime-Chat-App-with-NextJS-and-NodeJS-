@@ -1,6 +1,7 @@
+
 'use client';
 
-import React, { useCallback, useEffect } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
 
 interface SocketProviderProps {
@@ -8,66 +9,152 @@ interface SocketProviderProps {
 }
 
 interface ISocketContext {
-    sendMessage: (message: string) => any;
+    sendMessage: (message: string) => void;
     messages: string[];
+}
+
+interface ChatMessage {
+    message: string;
+    createdAt: string;
 }
 
 interface MessagePayload {
     message: string;
+    createdAt?: string;
+}
+
+interface MessageResponse {
+    success: boolean;
+    error?: string;
+}
+
+interface HistoryResponse {
+    success: boolean;
+    messages?: ChatMessage[];
+    error?: string;
 }
 
 const SocketContext = React.createContext<ISocketContext | null>(null);
 
 export const useSocket = () => {
     const state = React.useContext(SocketContext);
+
     if (!state) {
         throw new Error('useSocket must be used within a SocketProvider');
     }
+
     return state;
 };
 
 export const SocketProvider = ({ children }: SocketProviderProps) => {
-    const socketRef = React.useRef<Socket | null>(null);
-    const [messages, setMessages] = React.useState<string[]>([]);
+    const socketRef = useRef<Socket | null>(null);
 
-    const sendMessage: ISocketContext['sendMessage'] = useCallback((msg) => {
+    const [messages, setMessages] = useState<string[]>([]);
+
+    // Send a new message
+    const sendMessage = useCallback((msg: string): void => {
         const socket = socketRef.current;
-        if (socket?.connected) {
-            socket.emit('event:message', { message: msg });
+        const trimmedMessage = msg.trim();
+
+        if (!trimmedMessage) {
+            console.error('Message cannot be empty.');
             return;
         }
 
-        console.error('Socket is not connected. Message was not sent.');
+        if (trimmedMessage.length > 1000) {
+            console.error('Message cannot exceed 1000 characters.');
+            return;
+        }
+
+        if (socket?.connected) {
+            socket.emit(
+                'event:message',
+                { message: trimmedMessage },
+                (response: MessageResponse) => {
+                    if (response.success) {
+                        console.log('Message sent successfully.');
+                    } else {
+                        console.error('Message sending failed:', response.error);
+                    }
+                },
+            );
+        } else {
+            console.error('Socket is not connected. Message was not sent.');
+        }
     }, []);
 
-
+    // Receive new messages
     const onMessageRec = useCallback(({ message }: MessagePayload) => {
-        console.log('From Server Msg Rec', { message });
+        console.log('From Server Msg Rec:', { message });
+
         setMessages((prevMessages) => [...prevMessages, message]);
     }, []);
 
-
     useEffect(() => {
-        const _socket: Socket = io('http://localhost:8000');
-        _socket.on('event:message', onMessageRec);
-        socketRef.current = _socket;
+        const params = new URLSearchParams(window.location.search);
+        const serverPort = params.get('server');
 
-        _socket.on('connect', () => {
-            console.log(`Socket connected: ${_socket.id}`);
+        const SOCKET_URL = serverPort
+            ? `http://localhost:${serverPort}`
+            : process.env.NEXT_PUBLIC_SOCKET_URL || 'http://localhost:8000';
+
+        const socket: Socket = io(SOCKET_URL);
+
+        socketRef.current = socket;
+
+        // Listen for new messages
+        socket.on('event:message', onMessageRec);
+
+        // Connect to backend
+        socket.on('connect', () => {
+            console.log(`Socket connected to ${SOCKET_URL}: ${socket.id}`);
+
+            // Request previous messages from Redis
+            socket.emit(
+                'event:history',
+                (response: HistoryResponse) => {
+                    if (response.success && response.messages) {
+                        const previousMessages = response.messages.map(
+                            (item) => item.message,
+                        );
+
+                        setMessages(previousMessages);
+
+                        console.log(
+                            `Loaded ${previousMessages.length} previous messages.`,
+                        );
+                    } else {
+                        console.error(
+                            'Unable to load message history:',
+                            response.error,
+                        );
+                    }
+                },
+            );
         });
-        _socket.on('connect_error', (error) => {
+
+        socket.on('connect_error', (error) => {
             console.error('Socket connection error:', error.message);
         });
 
+        socket.on('disconnect', (reason) => {
+            console.log('Socket disconnected:', reason);
+        });
+
         return () => {
-            _socket.disconnect();
-            _socket.off('event:message', onMessageRec);
+            socket.off('event:message', onMessageRec);
+            socket.removeAllListeners('connect');
+            socket.removeAllListeners('connect_error');
+            socket.removeAllListeners('disconnect');
+
+            socket.disconnect();
+
             socketRef.current = null;
         };
-    }, []);
+    }, [onMessageRec]);
 
     return (
-        <SocketContext.Provider value={{ sendMessage , messages}}>
+        <SocketContext.Provider value={{ sendMessage, messages }}>
             {children}
         </SocketContext.Provider>
     );
