@@ -1,382 +1,465 @@
-# Scaling Up WebSockets
+# Scalable Real-Time Chat Application
 
-## Project Overview
+A real-time chat application built with **Next.js, Node.js, TypeScript, Socket.IO, and Redis**, demonstrating horizontal scaling across multiple backend instances.
 
-This project is a real-time chat application built to understand WebSockets, Socket.IO, Redis Pub/Sub, React state management, and horizontal scaling.
+The application supports real-time messaging, Redis-based message persistence, message history retrieval, and cross-instance communication using the Socket.IO Redis Adapter.
 
-The application uses multiple backend Socket.IO servers. Redis provides the shared communication layer between those servers.
+## Key Features
+
+- Real-time bidirectional communication using Socket.IO
+- Multiple Node.js backend instances
+- Horizontal scaling with the Socket.IO Redis Adapter
+- Redis Pub/Sub for application-level message notifications
+- Persistent chat history using Redis Lists
+- Latest 100 messages retained in Redis
+- Message validation (1–1000 characters)
+- Socket.IO acknowledgement-based message responses
+- Automatic client reconnection
+- Graceful server shutdown and Redis connection cleanup
+- TypeScript backend
+- Turborepo and npm Workspaces monorepo
 
 ## Tech Stack
 
-- Next.js and React
-- Node.js and TypeScript
-- Socket.IO
-- Redis / Valkey
-- Redis Insight
-- TurboRepo
-- npm Workspaces
+| Category | Technologies |
+|---|---|
+| Frontend | Next.js 16, React 19 |
+| Backend | Node.js, TypeScript |
+| Real-time communication | Socket.IO |
+| Database / Cache | Redis |
+| Horizontal scaling | Socket.IO Redis Adapter |
+| Redis client | ioredis |
+| Monorepo | Turborepo, npm Workspaces |
+| Build tools | TypeScript, Next.js |
+
+## Architecture
+
+The application uses multiple Socket.IO server instances connected to a shared Redis deployment.
+
+```mermaid
+flowchart TB
+    subgraph Clients["Frontend Clients"]
+        C1["Browser Client 1"]
+        C2["Browser Client 2"]
+        C3["Browser Client 3"]
+    end
+
+    subgraph Backend["Node.js Socket.IO Instances"]
+        S1["Server :8000"]
+        S2["Server :8001"]
+        S3["Server :8002"]
+    end
+
+    subgraph Redis["Shared Redis"]
+        AD["Socket.IO Adapter Pub/Sub"]
+        MSG["MESSAGES Channel"]
+        DB[("chat:messages List")]
+    end
+
+    C1 <-->|Socket.IO| S1
+    C2 <-->|Socket.IO| S2
+    C3 <-->|Socket.IO| S3
+
+    S1 <--> AD
+    S2 <--> AD
+    S3 <--> AD
+
+    S1 --> MSG
+    S2 --> MSG
+    S3 --> MSG
+
+    S1 --> DB
+    S2 --> DB
+    S3 --> DB
+```
+
+### Message Flow
+
+1. A frontend client sends a message through the `event:message` Socket.IO event.
+2. The connected backend validates the message.
+3. The backend stores the message in the Redis List `chat:messages`.
+4. The latest 100 messages are retained using Redis `LTRIM`.
+5. The backend publishes a JSON message to the custom Redis `MESSAGES` channel.
+6. Each backend instance subscribes to that channel for application-level logging.
+7. The Socket.IO Redis Adapter coordinates the broadcast across connected Socket.IO instances.
+8. All connected clients receive the message and update their React state.
+
+**Important:** The custom `MESSAGES` channel and the Socket.IO Redis Adapter serve different purposes. The adapter coordinates cross-instance Socket.IO broadcasts.
 
 ## Project Structure
 
 ```text
-scaleable-chat/
+.
 ├── apps/
-│   ├── docs/                 # Documentation Next.js app
-│   ├── web/                  # Chat frontend
-│   │   ├── app/page.tsx
-│   │   └── context/SocketProvider.tsx
-│   └── server/               # Node.js Socket.IO server
-│       ├── src/index.ts
-│       ├── src/services/socket.ts
-│       ├── tsconfig.json
-│       └── package.json
+│   ├── docs/                 # Documentation application
+│   ├── web/                  # Next.js frontend
+│   │   ├── app/
+│   │   └── context/
+│   │       └── SocketProvider.tsx
+│   │
+│   └── server/               # Node.js Socket.IO backend
+│       ├── src/
+│       │   ├── index.ts
+│       │   └── services/
+│       │       └── socket.ts
+│       ├── .env.example
+│       ├── package.json
+│       └── tsconfig.json
+│
 ├── packages/
 │   ├── eslint-config/
 │   ├── typescript-config/
 │   └── ui/
+│
 ├── package.json
+├── package-lock.json
 ├── turbo.json
-└── package-lock.json
+└── README.md
 ```
 
-## 1. TurboRepo and Workspaces
+## Prerequisites
 
-TurboRepo manages the monorepo. A monorepo keeps multiple applications and shared packages in one repository.
+Install the following before running the project:
 
-The root `package.json` contains these workspaces:
+- Node.js 18 or later
+- npm 11.11.1 or later
+- Docker Desktop
+- Git
 
-```json
-{
-  "workspaces": [
-    "apps/*",
-    "packages/*"
-  ]
-}
+Redis can run locally through Docker.
+
+## Getting Started
+
+### 1. Clone the repository
+
+```bash
+git clone https://github.com/Latasharma26/Build-Scaleable-Realtime-Chat-App-with-NextJS-and-NodeJS-.git
+
+cd Build-Scaleable-Realtime-Chat-App-with-NextJS-and-NodeJS-
 ```
 
-Install a dependency only for a workspace:
+### 2. Install dependencies
+
+Run from the project root:
+
+```bash
+npm install
+```
+
+### 3. Start Redis
+
+If the Redis container already exists:
+
+```bash
+docker start redis
+```
+
+Otherwise, create a new Redis container:
+
+```bash
+docker run -d --name redis -p 6379:6379 redis:7-alpine
+```
+
+Verify Redis:
+
+```bash
+docker ps
+```
+
+### 4. Configure environment variables
+
+Copy the backend environment template.
+
+**Windows PowerShell:**
 
 ```powershell
-npm install socket.io --workspace=server
-npm install socket.io-client --workspace=web
-npm install ioredis dotenv --workspace=server
-npm install "@socket.io/redis-adapter" --workspace=server
+Copy-Item apps/server/.env.example apps/server/.env
 ```
 
-## 2. Run the Project
+**Linux / macOS:**
 
-Run the complete monorepo from the root directory:
-
-```powershell
-cd "C:\Users\vansh\Desktop\New folder\Scaleup websockets\scaleable-chat"
-npm.cmd run dev
+```bash
+cp apps/server/.env.example apps/server/.env
 ```
 
-The applications use these ports:
-
-```text
-Web frontend:  http://localhost:3000
-Docs:          http://localhost:3001
-Socket server: http://localhost:8000
-```
-
-To run a backend instance separately:
-
-```powershell
-cd apps/server
-$env:PORT="8001"
-npm start
-```
-
-Open another terminal for a second instance:
-
-```powershell
-cd apps/server
-$env:PORT="8002"
-npm start
-```
-
-Only run one process per port. `EADDRINUSE` means another process is already using that port.
-
-## 3. TypeScript Backend
-
-The backend uses `apps/server/tsconfig.json`:
-
-```json
-{
-  "compilerOptions": {
-    "rootDir": "./src",
-    "outDir": "./dist",
-    "module": "CommonJS",
-    "target": "ES2020",
-    "strict": true
-  },
-  "include": ["src/**/*.ts"]
-}
-```
-
-Build and run the server:
-
-```powershell
-npm run build --workspace server
-npm start --workspace server
-```
-
-Development mode watches TypeScript files and restarts the compiled server:
-
-```powershell
-npm run dev --workspace server
-```
-
-Flow:
-
-```text
-src/index.ts -> TypeScript compiler -> dist/index.js -> Node.js server
-```
-
-## 4. HTTP and Socket.IO Server
-
-`apps/server/src/index.ts` creates an HTTP server, initializes the Socket.IO service, attaches Socket.IO, and starts listening on `PORT` or `8000`.
-
-`apps/server/src/services/socket.ts` creates the Socket.IO `Server` instance. The `initListeners()` method is called from `index.ts` before the HTTP server starts accepting connections.
-
-When a client connects:
-
-```ts
-io.on("connection", (socket) => {
-    console.log(`Socket connected: ${socket.id}`);
-});
-```
-
-Each connection receives a unique `socket.id`.
-
-## 5. Socket Events
-
-The frontend emits this event:
-
-```ts
-socket.emit("event:message", {
-    message: "Hello Server"
-});
-```
-
-The backend listens for the same event:
-
-```ts
-socket.on("event:message", async ({ message }) => {
-    console.log(`Received message: ${message}`);
-});
-```
-
-The event name and payload shape must match on both sides.
-
-## 6. Frontend Socket Context
-
-`apps/web/context/SocketProvider.tsx` keeps the Socket.IO connection in a React Context. The provider exposes:
-
-- `sendMessage(message)`
-- `messages`
-
-The `useSocket()` custom hook allows child components to access the context:
-
-```ts
-const { sendMessage, messages } = useSocket();
-```
-
-The Socket.IO client is created in `useEffect()` and disconnected during cleanup. Received messages are stored in React state:
-
-```ts
-setMessages((previousMessages) => [
-    ...previousMessages,
-    message,
-]);
-```
-
-The page displays messages using `.map()`.
-
-## 7. Redis Configuration
-
-Create `apps/server/.env` with the Redis credentials:
+Default configuration:
 
 ```env
-REDIS_HOST=your-redis-host
-REDIS_PORT=23255
+REDIS_HOST=localhost
+REDIS_PORT=6379
 REDIS_USERNAME=default
-REDIS_PASSWORD=your-redis-password
+REDIS_PASSWORD=
 PORT=8000
 ```
 
-Environment variables are loaded with:
+For a local Redis instance without authentication, keep the password empty.
 
-```ts
-import "dotenv/config";
+For a secured Redis deployment, configure the appropriate username and password.
+
+Optional CORS configuration:
+
+```env
+CORS_ORIGIN=http://localhost:3000
 ```
 
-Never commit `.env` to GitHub. The repository includes `.env.example` as a safe template.
+For multiple frontend origins, provide comma-separated values.
 
-## 8. Redis Clients
+Never commit real credentials or `.env` files to GitHub.
 
-The backend uses separate Redis connections for their different purposes:
+### 5. Run the complete monorepo
 
-- `pub` and `sub`: Socket.IO Redis adapter
-- `dataClient`: message storage and publishing
-- `messageSub`: application-level `MESSAGES` subscription
+From the project root:
 
-The clients connect before Socket.IO starts:
-
-```ts
-await Promise.all([
-    pub.connect(),
-    sub.connect(),
-    dataClient.connect(),
-    messageSub.connect(),
-]);
+```bash
+npm run dev
 ```
 
-## 9. Redis Pub/Sub
+Turborepo starts the development applications.
 
-The application publishes readable JSON messages on the `MESSAGES` channel:
+| Application | URL |
+|---|---|
+| Chat frontend | http://localhost:3000 |
+| Documentation | http://localhost:3001 |
+| Socket.IO backend | http://localhost:8000 |
 
-```ts
+### 6. Run applications separately
+
+You can also start each application in a separate terminal.
+
+Frontend:
+
+```bash
+npm run dev --workspace=web
+```
+
+Documentation:
+
+```bash
+npm run dev --workspace=docs
+```
+
+Backend:
+
+```bash
+npm run dev --workspace=server
+```
+
+## Running Multiple Backend Instances
+
+To demonstrate horizontal scaling, start multiple backend instances using separate terminals.
+
+**Terminal 1 — Port 8000**
+
+```powershell
+npm run dev --workspace=server
+```
+
+**Terminal 2 — Port 8001**
+
+```powershell
+$env:PORT=8001
+npm run dev --workspace=server
+```
+
+**Terminal 3 — Port 8002**
+
+```powershell
+$env:PORT=8002
+npm run dev --workspace=server
+```
+
+Each backend instance connects to the same Redis deployment.
+
+Open the frontend in three browser tabs:
+
+```text
+http://localhost:3000/?server=8000
+
+http://localhost:3000/?server=8001
+
+http://localhost:3000/?server=8002
+```
+
+Send a message from any tab.
+
+All connected clients should receive the message, regardless of which backend instance they are connected to.
+
+> For production deployments, configure an appropriate load balancer, session affinity when required by the transport configuration, secure Redis connectivity, authentication, and monitoring.
+
+## Socket.IO Events
+
+### Client to Server
+
+| Event | Payload | Purpose |
+|---|---|---|
+| `event:message` | `{ message: string }` | Send a chat message |
+| `event:history` | No payload | Request previous messages |
+
+### Server to Client
+
+| Event | Payload | Purpose |
+|---|---|---|
+| `event:message` | `{ message, createdAt }` | Receive a chat message |
+
+### Message Acknowledgement
+
+The server acknowledges message processing:
+
+Successful response:
+
+```json
+{
+  "success": true
+}
+```
+
+Failed response:
+
+```json
+{
+  "success": false,
+  "error": "Invalid message"
+}
+```
+
+Messages must contain between 1 and 1000 non-whitespace characters.
+
+## Redis Implementation
+
+### 1. Redis Clients
+
+The backend uses four separate Redis connections:
+
+| Client | Responsibility |
+|---|---|
+| `pub` | Socket.IO adapter publisher |
+| `sub` | Socket.IO adapter subscriber |
+| `dataClient` | Message persistence and publishing |
+| `messageSub` | Custom application-level Pub/Sub subscription |
+
+### 2. Redis Pub/Sub
+
+The application publishes messages to the `MESSAGES` channel.
+
+```typescript
 await dataClient.publish(
     "MESSAGES",
-    JSON.stringify({ message }),
+    JSON.stringify(chatMessage)
 );
 ```
 
-Every backend subscribes to that channel:
+Every backend instance subscribes to the channel and logs incoming messages.
 
-```ts
-await messageSub.subscribe("MESSAGES");
-```
+### 3. Message Persistence
 
-When a message arrives, each server logs it:
+Messages are stored in a Redis List:
 
 ```text
-Redis message received on port 8002: { message: 'Hello' }
+chat:messages
 ```
 
-Flow:
+The backend uses:
 
-```text
-Server 8001 -> Redis MESSAGES channel -> Server 8002
+- `LPUSH` to store new messages.
+- `LTRIM` to retain only the latest 100 messages.
+- `LRANGE` to retrieve message history.
+
+Messages include a timestamp:
+
+```json
+{
+  "message": "Hello from Socket.IO",
+  "createdAt": "2026-12-05T10:00:00.000Z"
+}
 ```
 
-## 10. Redis Message Storage
+### 4. Socket.IO Redis Adapter
 
-Redis Pub/Sub does not permanently store messages, so the application also saves recent messages in a Redis list:
+The adapter is initialized using:
 
-```ts
-await dataClient.lpush(
-    "chat:messages",
-    JSON.stringify({
-        message,
-        createdAt: new Date().toISOString(),
-    }),
-);
-
-await dataClient.ltrim("chat:messages", 0, 99);
-```
-
-The `chat:messages` key keeps the latest 100 messages. Redis Insight shows these entries as readable JSON.
-
-## 11. Socket.IO Redis Adapter
-
-The Socket.IO Redis adapter synchronizes Socket.IO server instances:
-
-```ts
+```typescript
 io.adapter(createAdapter(pub, sub));
 ```
 
-This is separate from the application `MESSAGES` channel. The adapter uses internal Redis packets to coordinate Socket.IO servers. Redis Insight may display channels such as `socket.io#/#` in binary-looking format. Those are internal adapter packets, not corrupted application data.
+It allows multiple Socket.IO server instances to coordinate broadcasts through Redis.
 
-## 12. Complete Message Flow
+## Build and Production Commands
 
-```text
-User at localhost:3000
-        |
-        v
-Socket.IO client
-        |
-        v
-Server 8001 receives event:message
-        |
-        +--> Redis chat:messages list
-        |
-        +--> Redis MESSAGES Pub/Sub channel
-                     |
-                     v
-              Server 8002 receives message
-        |
-        v
-Socket.IO broadcasts to connected clients
-        |
-        v
-React state updates and the UI displays the message
+Build the backend:
+
+```bash
+npm run build --workspace=server
 ```
 
-## 13. Testing Multiple Servers
+Build the frontend:
 
-1. Start Server 8001.
-2. Start Server 8002 in a second terminal.
-3. Ensure the frontend connects to the intended backend port.
-4. Open `http://localhost:3000`.
-5. Subscribe to `MESSAGES` in Redis Insight.
-6. Send a message from the browser.
-
-Expected output on Server 8001:
-
-```text
-Received message: hello
-Published message to Redis channel: MESSAGES
+```bash
+npm run build --workspace=web
 ```
 
-Expected output on Server 8002:
+Build all configured monorepo applications:
 
-```text
-Redis message received on port 8002: { message: 'hello' }
+```bash
+npm run build
 ```
 
-Expected Redis Pub/Sub message:
+Run the compiled backend:
 
-```json
-{"message":"hello"}
+```bash
+npm start --workspace=server
 ```
 
-Expected Redis list entry in `chat:messages`:
+## Testing and Verification
 
-```json
-{"message":"hello","createdAt":"2026-08-25T10:00:00.000Z"}
-```
+The following scenarios have been tested:
 
-## 14. Horizontal Scaling
+| Test | Result |
+|---|---|
+| Backend TypeScript compilation | Passed |
+| Frontend production build | Passed |
+| Redis client initialization | Passed |
+| Three backend instances | Passed |
+| Socket.IO cross-instance broadcasting | Passed |
+| Redis message history retrieval | Passed |
+| 100-message history limit | Passed |
+| Message validation | Passed |
+| Backend reconnection testing | Passed |
+| Graceful shutdown | Passed |
+| Port conflict handling | Passed |
 
-Horizontal scaling means running multiple backend instances instead of depending on one server:
 
-```text
-                 Load Balancer
-                 /     |      \
-                v      v       v
-           Server 1  Server 2  Server 3
-                \      |      /
-                       Redis
-```
+### Application Interface
 
-If a client connected to Server 8001 sends a message, Redis allows the other Socket.IO servers to participate in the same real-time system.
+![Architecture Diagram](docs/images/mermaid-diagram.png)
+### Multi-Instance Communication
 
-In production, a load balancer, sticky-session strategy when required, secure Redis credentials, authentication, validation, and monitoring should also be configured.
+![Application Interface](docs/images/image.png)
 
-## 15. Interview Explanation
+## Key Learnings
 
-> I built a real-time chat application using Next.js, Node.js, Socket.IO, Redis, and TurboRepo. The frontend connects through a React SocketProvider and sends messages using Socket.IO events. The backend receives and broadcasts those events. I then added Redis Pub/Sub and the Socket.IO Redis adapter so multiple backend instances can communicate through a shared Redis layer. Recent messages are also stored in Redis. I tested the system with backend servers running on different ports to understand horizontal scaling.
+- Building real-time applications using Socket.IO.
+- Managing connections using React Context.
+- Structuring applications with Turborepo and npm Workspaces.
+- Implementing Redis Pub/Sub.
+- Using the Socket.IO Redis Adapter for horizontal scaling.
+- Persisting recent chat messages using Redis Lists.
+- Managing multiple backend instances.
+- Implementing input validation and acknowledgement-based communication.
+- Handling graceful shutdown and Redis connection cleanup.
+- Testing distributed real-time communication.
 
-## What I Learned
+## Interview Explanation
 
-- Monorepo management with TurboRepo and npm Workspaces
-- Next.js client components and React Context
-- Socket.IO connections, events, broadcasting, and cleanup
-- TypeScript backend compilation and watch mode
-- Redis Pub/Sub and Redis list storage
-- Socket.IO Redis adapter internals
-- Multi-server communication and horizontal scaling
-- Debugging real-time applications with Redis Insight
+I developed a real-time chat application using Next.js, Node.js, TypeScript, Socket.IO, and Redis.
+
+The frontend communicates with the backend using Socket.IO events. The backend validates messages, stores recent messages in Redis, and broadcasts them to connected clients.
+
+To support horizontal scaling, I integrated the Socket.IO Redis Adapter so multiple backend instances can coordinate real-time broadcasts through a shared Redis deployment.
+
+I also implemented a separate Redis Pub/Sub channel for application-level message notifications and Redis List-based message history.
+
+I verified the implementation by running three backend instances on different ports and testing message broadcasting between connected clients.
+
+## Repository
+
+GitHub: https://github.com/Latasharma26/Build-Scaleable-Realtime-Chat-App-with-NextJS-and-NodeJS-
