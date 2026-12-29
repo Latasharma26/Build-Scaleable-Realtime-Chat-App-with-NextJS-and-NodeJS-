@@ -10,17 +10,20 @@ interface SocketProviderProps {
 
 interface ISocketContext {
     sendMessage: (message: string) => void;
-    messages: string[];
+    messages: ChatMessage[];
+    senderId: string | null;
 }
 
 interface ChatMessage {
     message: string;
-    createdAt: string;
+    createdAt?: string;
+    senderId?: string;
 }
 
 interface MessagePayload {
     message: string;
     createdAt?: string;
+    senderId?: string;
 }
 
 interface MessageResponse {
@@ -48,8 +51,10 @@ export const useSocket = () => {
 
 export const SocketProvider = ({ children }: SocketProviderProps) => {
     const socketRef = useRef<Socket | null>(null);
+    const senderIdRef = useRef<string | null>(null);
 
-    const [messages, setMessages] = useState<string[]>([]);
+    const [messages, setMessages] = useState<ChatMessage[]>([]);
+    const [senderId, setSenderId] = useState<string | null>(null);
 
     // Send a new message
     const sendMessage = useCallback((msg: string): void => {
@@ -69,7 +74,7 @@ export const SocketProvider = ({ children }: SocketProviderProps) => {
         if (socket?.connected) {
             socket.emit(
                 'event:message',
-                { message: trimmedMessage },
+                { message: trimmedMessage, senderId: senderIdRef.current },
                 (response: MessageResponse) => {
                     if (response.success) {
                         console.log('Message sent successfully.');
@@ -84,13 +89,19 @@ export const SocketProvider = ({ children }: SocketProviderProps) => {
     }, []);
 
     // Receive new messages
-    const onMessageRec = useCallback(({ message }: MessagePayload) => {
-        console.log('From Server Msg Rec:', { message });
+    const onMessageRec = useCallback((message: MessagePayload) => {
+        console.log('From Server Msg Rec:', message);
 
         setMessages((prevMessages) => [...prevMessages, message]);
     }, []);
 
     useEffect(() => {
+        const storedSenderId = sessionStorage.getItem('realtime-chat-sender-id');
+        const clientSenderId = storedSenderId || crypto.randomUUID();
+        sessionStorage.setItem('realtime-chat-sender-id', clientSenderId);
+        senderIdRef.current = clientSenderId;
+        setSenderId(clientSenderId);
+
         const params = new URLSearchParams(window.location.search);
         const serverPort = params.get('server');
 
@@ -115,7 +126,7 @@ export const SocketProvider = ({ children }: SocketProviderProps) => {
                 (response: HistoryResponse) => {
                     if (response.success && response.messages) {
                         const previousMessages = response.messages.map(
-                            (item) => item.message,
+                            (item) => item,
                         );
 
                         setMessages(previousMessages);
@@ -154,7 +165,7 @@ export const SocketProvider = ({ children }: SocketProviderProps) => {
     }, [onMessageRec]);
 
     return (
-        <SocketContext.Provider value={{ sendMessage, messages }}>
+        <SocketContext.Provider value={{ sendMessage, messages, senderId }}>
             {children}
         </SocketContext.Provider>
     );

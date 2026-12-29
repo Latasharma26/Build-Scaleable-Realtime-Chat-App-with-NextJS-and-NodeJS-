@@ -251,24 +251,25 @@ To demonstrate horizontal scaling, start multiple backend instances using separa
 **Terminal 1 — Port 8000**
 
 ```powershell
-npm run dev --workspace=server
+npm run build --workspace=server
+npm run start --workspace=server
 ```
 
 **Terminal 2 — Port 8001**
 
 ```powershell
 $env:PORT=8001
-npm run dev --workspace=server
+npm run start --workspace=server
 ```
 
 **Terminal 3 — Port 8002**
 
 ```powershell
 $env:PORT=8002
-npm run dev --workspace=server
+npm run start --workspace=server
 ```
 
-Each backend instance connects to the same Redis deployment.
+Build the backend once before starting the instances. Each instance then runs the compiled server on a distinct port and connects to the same Redis deployment.
 
 Open the frontend in three browser tabs:
 
@@ -292,14 +293,14 @@ All connected clients should receive the message, regardless of which backend in
 
 | Event | Payload | Purpose |
 |---|---|---|
-| `event:message` | `{ message: string }` | Send a chat message |
+| `event:message` | `{ message: string, senderId: string }` | Send a chat message |
 | `event:history` | No payload | Request previous messages |
 
 ### Server to Client
 
 | Event | Payload | Purpose |
 |---|---|---|
-| `event:message` | `{ message, createdAt }` | Receive a chat message |
+| `event:message` | `{ message, createdAt, senderId }` | Receive a chat message |
 
 ### Message Acknowledgement
 
@@ -369,7 +370,8 @@ Messages include a timestamp:
 ```json
 {
   "message": "Hello from Socket.IO",
-  "createdAt": "2026-12-05T10:00:00.000Z"
+  "createdAt": "2026-12-05T10:00:00.000Z",
+  "senderId": "browser-session-id"
 }
 ```
 
@@ -452,11 +454,11 @@ The following scenarios have been tested:
 
 I developed a real-time chat application using Next.js, Node.js, TypeScript, Socket.IO, and Redis.
 
-The frontend communicates with the backend using Socket.IO events. The backend validates messages, stores recent messages in Redis, and broadcasts them to connected clients.
+The frontend communicates with the backend using Socket.IO events. The chat UI aligns my messages on the right and messages from other browser sessions on the left using a session-scoped sender ID. The backend validates messages, stores recent messages in Redis, and broadcasts them to connected clients.
 
 To support horizontal scaling, I integrated the Socket.IO Redis Adapter so multiple backend instances can coordinate real-time broadcasts through a shared Redis deployment.
 
-I also implemented a separate Redis Pub/Sub channel for application-level message notifications and Redis List-based message history.
+I also implemented a separate Redis Pub/Sub channel for application-level message notifications and Redis List-based message history, retaining the latest 100 messages.
 
 I verified the implementation by running three backend instances on different ports and testing message broadcasting between connected clients.
 

@@ -38,10 +38,12 @@ messageSub.on("error", (error) => {
 interface ChatMessage {
     message: string;
     createdAt: string;
+    senderId?: string;
 }
 
 interface MessagePayload {
     message: string;
+    senderId?: string;
 }
 
 interface MessageResponse {
@@ -171,9 +173,20 @@ class SocketService {
                                 return;
                             }
 
+                            const payloadSenderId =
+                                typeof payload === "object" &&
+                                payload !== null &&
+                                "senderId" in payload &&
+                                typeof payload.senderId === "string" &&
+                                payload.senderId.length > 0 &&
+                                payload.senderId.length <= 128
+                                    ? payload.senderId
+                                    : socket.id;
+
                             const chatMessage: ChatMessage = {
                                 message,
                                 createdAt: new Date().toISOString(),
+                                senderId: payloadSenderId,
                             };
 
                             await dataClient.lpush(
